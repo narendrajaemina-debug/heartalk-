@@ -136,8 +136,70 @@ const readFile = (e, done) => {
   r.readAsDataURL(f);
 };
 
+/* ===== IOS EMOJI RENDERER (SERAGAM DI SEMUA HP) ===== */
+const EMOJI_RE = (() => {
+  try {
+    const base = "(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}(?:\\uFE0F|[\\u{1F3FB}-\\u{1F3FF}])|\\u2764)";
+    return new RegExp(
+      `(?:\\u{1F3F4}[\\u{E0061}-\\u{E007A}]+\\u{E007F}|[\\u{1F1E6}-\\u{1F1FF}]{2}|[#*0-9]\\uFE0F?\\u20E3|${base}(?!\\uFE0E)(?:\\uFE0F)?(?:[\\u{1F3FB}-\\u{1F3FF}])?(?:\\u200D(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}\\uFE0F?)(?:\\uFE0F)?(?:[\\u{1F3FB}-\\u{1F3FF}])?)*)`,
+      "gu"
+    );
+  } catch {
+    return null;
+  }
+})();
+const APPLE_EMOJI_CDN = "https://cdn.jsdelivr.net/npm/emoji-datasource-apple@latest/img/apple/64/";
+
+const getEmojiCandidates = (emoji) => {
+  const cps = Array.from(emoji).map((ch) => ch.codePointAt(0).toString(16).padStart(4, "0"));
+  const list = [cps.join("-")];
+  if (cps.includes("fe0f")) {
+    list.push(cps.filter((c) => c !== "fe0f").join("-"));
+  } else if (cps.length === 1) {
+    list.push(`${cps[0]}-fe0f`);
+  } else if (cps.length === 2 && cps[1] === "20e3") {
+    list.push(`${cps[0]}-fe0f-20e3`);
+  }
+  return [...new Set(list)];
+};
+
+function EmojiImg({ emoji }) {
+  const [idx, setIdx] = useState(0);
+  const candidates = getEmojiCandidates(emoji);
+  if (idx >= candidates.length) return <>{emoji}</>;
+  return (
+    <img
+      src={`${APPLE_EMOJI_CDN}${candidates[idx]}.png`}
+      alt={emoji}
+      draggable={false}
+      loading="lazy"
+      decoding="async"
+      onError={() => setIdx((i) => i + 1)}
+      className="inline-block align-[-0.18em] w-[1.18em] h-[1.18em] mx-[0.04em] pointer-events-none select-text"
+    />
+  );
+}
+
+function EmojiText({ text }) {
+  if (!text) return null;
+  const str = String(text);
+  if (!EMOJI_RE) return <>{str}</>;
+  const parts = [];
+  let last = 0;
+  EMOJI_RE.lastIndex = 0;
+  let m;
+  while ((m = EMOJI_RE.exec(str)) !== null) {
+    if (m.index > last) parts.push(str.slice(last, m.index));
+    parts.push(<EmojiImg key={`${m.index}-${m[0]}`} emoji={m[0]} />);
+    last = m.index + m[0].length;
+  }
+  if (last < str.length) parts.push(str.slice(last));
+  return <>{parts}</>;
+}
+
+
 /* ===== KOMPONEN UI (TAMPILAN TETAP PERSIS) ===== */
-function Banner({ profile, bg, set }) {
+function Banner({ profile, bg, headerBg, set }) {
   const Tag = set ? "label" : "div";
   const upload = (key) =>
     set && (
@@ -158,13 +220,13 @@ function Banner({ profile, bg, set }) {
   return (
     <div className="relative">
       <Tag
-        className="relative block h-32 cursor-pointer focus-within:ring-2"
-        style={{ background: "linear-gradient(#b9afab,#ede4dc)", ...img(profile.header_url) }}
+        className={`relative block h-32 ${set ? "cursor-pointer" : ""} focus-within:ring-2`}
+        style={{ background: headerBg || bg, ...img(profile.header_url) }}
       >
         {upload("header_url")}
       </Tag>
       <Tag
-        className="absolute left-4 -bottom-10 w-20 h-20 rounded-full overflow-hidden border-4 focus-within:ring-2"
+        className={`absolute left-4 -bottom-10 w-20 h-20 rounded-full overflow-hidden border-4 ${set ? "cursor-pointer" : ""} focus-within:ring-2`}
         style={{ borderColor: bg, background: "#d8cfc9", ...img(profile.avatar_url) }}
       >
         {upload("avatar_url")}
@@ -179,6 +241,8 @@ function PublicProfile({ profile, style, messages, onSend, owner, onEdit }) {
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
+  const [openReplies, setOpenReplies] = useState({});
+  const toggleReply = (id) => setOpenReplies((prev) => ({ ...prev, [id]: !prev[id] }));
 
   const send = async () => {
     if (!text.trim() || sending) return;
@@ -221,14 +285,18 @@ function PublicProfile({ profile, style, messages, onSend, owner, onEdit }) {
       </div>
       <div className="px-4 space-y-3 text-sm">
         <div>
-          {profile.display_name && <h2 className="text-xl font-bold">{profile.display_name}</h2>}
+          {profile.display_name && (
+            <h2 className="text-xl font-bold">
+              <EmojiText text={profile.display_name} />
+            </h2>
+          )}
           {profile.username && <p style={{ color: c.mute }}>@{profile.username}</p>}
         </div>
         {profile.bio.trim() && (
           <p className="whitespace-pre-wrap break-words">
             {profile.bio.split(/(@\w+)/).map((t, i) => (
               <span key={i} style={/^@\w+$/.test(t) ? { color: c.tag } : null}>
-                {t}
+                <EmojiText text={t} />
               </span>
             ))}
           </p>
@@ -238,7 +306,9 @@ function PublicProfile({ profile, style, messages, onSend, owner, onEdit }) {
             {profile.location.trim() && (
               <span className="flex items-center gap-1 min-w-0 whitespace-pre-wrap break-words" style={{ color: c.mute }}>
                 <MapPin size={15} className="shrink-0" />
-                {profile.location}
+                <span>
+                  <EmojiText text={profile.location} />
+                </span>
               </span>
             )}
             {profile.link.trim() && (
@@ -306,33 +376,55 @@ function PublicProfile({ profile, style, messages, onSend, owner, onEdit }) {
       <div className="mt-6 border-t" style={{ borderColor: c.line }}>
         {messages
           .filter((m) => m.is_replied && m.is_public)
-          .map((m) => (
-            <article key={m.id} className="border-b p-4 text-sm space-y-3" style={{ borderColor: c.line }}>
-              <div className="flex gap-3">
-                <span className="w-8 h-8 shrink-0 rounded-full border grid place-items-center" style={{ borderColor: c.line, color: c.mute }}>
-                  ?
-                </span>
-                <div>
-                  <p className="text-xs" style={{ color: c.mute }}>
-                    Anonymous
-                  </p>
-                  <p className="break-words">{m.text}</p>
+          .map((m) => {
+            const isOpen = Boolean(openReplies[m.id]);
+            return (
+              <article key={m.id} className="border-b p-4 text-sm" style={{ borderColor: c.line }}>
+                <div className="flex gap-3">
+                  <span className="w-8 h-8 shrink-0 rounded-full border grid place-items-center" style={{ borderColor: c.line, color: c.mute }}>
+                    ?
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs" style={{ color: c.mute }}>
+                      Anonymous
+                    </p>
+                    <p className="whitespace-pre-wrap break-words mt-0.5">
+                      <EmojiText text={m.text} />
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <div className="flex gap-3">
-                <span
-                  className="w-8 h-8 shrink-0 rounded-full bg-cover"
-                  style={{ background: profile.avatar_url ? `center/cover url(${profile.avatar_url})` : "#d8cfc9" }}
-                />
-                <div>
-                  <p className="text-xs" style={{ color: c.mute }}>
-                    {profile.username ? "@" + profile.username : "pemilik"} · {m.replied_at}
-                  </p>
-                  <p className="whitespace-pre-wrap break-words">{m.reply_text}</p>
+                <div className="pl-11 mt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleReply(m.id)}
+                    aria-expanded={isOpen}
+                    className="inline-flex items-center gap-2 text-xs font-medium hover:opacity-80 transition-opacity"
+                    style={{ color: c.mute }}
+                  >
+                    <span className="w-5 h-px inline-block" style={{ background: c.line }} />
+                    <span>{isOpen ? "Sembunyikan balasan" : `Lihat balasan ${profile.username ? "@" + profile.username : ""}`.trim()}</span>
+                  </button>
+                  {isOpen && (
+                    <div className="mt-3 pl-3 border-l-2 flex gap-2.5" style={{ borderColor: c.line }}>
+                      <span
+                        className="w-7 h-7 shrink-0 rounded-full bg-cover mt-0.5"
+                        style={{ background: profile.avatar_url ? `center/cover url(${profile.avatar_url})` : "#d8cfc9" }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs" style={{ color: c.mute }}>
+                          {profile.username ? "@" + profile.username : "pemilik"}
+                          {m.replied_at ? ` · ${m.replied_at}` : ""}
+                        </p>
+                        <p className="whitespace-pre-wrap break-words mt-0.5">
+                          <EmojiText text={m.reply_text} />
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
       </div>
     </div>
   );
@@ -365,8 +457,8 @@ function MessageRow({ m, update, remove }) {
   return (
     <li className="py-4 border-b border-gray-200 space-y-2">
       <p className="text-xs text-gray-400">{m.needs_review ? "Ditahan" : m.is_public ? "● Public" : "○ Private"}</p>
-      <p className="text-sm break-words">{m.text}</p>
-      {m.is_replied && !open && <p className="text-sm text-gray-500 border-l pl-3 whitespace-pre-wrap break-words">{m.reply_text}</p>}
+      <p className="text-sm whitespace-pre-wrap break-words"><EmojiText text={m.text} /></p>
+      {m.is_replied && !open && <p className="text-sm text-gray-500 border-l pl-3 whitespace-pre-wrap break-words"><EmojiText text={m.reply_text} /></p>}
       {open && <textarea autoFocus aria-label="Balasan" value={draft} onChange={(e) => setDraft(e.target.value)} className={field} />}
       <div className="flex gap-4">
         {m.needs_review ? (
@@ -486,8 +578,6 @@ async function makeShareImage(profile, style) {
 
   g.fillStyle = c.bg;
   g.fillRect(0, 0, 1200, 630);
-  g.fillStyle = "#cfc6c0";
-  g.fillRect(0, 0, 1200, h);
   if (head) cover(g, head, 0, 0, 1200, h);
   const circle = () => {
     g.beginPath();
@@ -552,8 +642,14 @@ function SharePreview({ profile, style }) {
         {src && <img src={src} alt="Preview link" className="block w-full" />}
         <div className="bg-gray-50 border-t border-gray-200 px-3 py-2.5">
           <p className="text-xs text-gray-500">HEARTALK.WEB.ID</p>
-          <p className="text-sm font-bold truncate">{profile.username ? shareTitle(profile) : "Isi username dulu"}</p>
-          {profile.username && <p className="text-sm text-gray-500 truncate">{profile.bio.trim() || "Kirim pesan anonim ke @" + profile.username}</p>}
+          <p className="text-sm font-bold truncate">
+            {profile.username ? <EmojiText text={shareTitle(profile)} /> : "Isi username dulu"}
+          </p>
+          {profile.username && (
+            <p className="text-sm text-gray-500 truncate">
+              <EmojiText text={profile.bio.trim() || "Kirim pesan anonim ke @" + profile.username} />
+            </p>
+          )}
         </div>
       </div>
     </div>
@@ -1092,7 +1188,7 @@ function SearchModal({ onClose, onSelect }) {
                   style={{ background: u.avatar_url ? `center/cover url(${u.avatar_url})` : "#d8cfc9" }}
                 />
                 <div className="min-w-0">
-                  {u.display_name && <p className="text-sm font-semibold truncate">{u.display_name}</p>}
+                  {u.display_name && <p className="text-sm font-semibold truncate"><EmojiText text={u.display_name} /></p>}
                   <p className="text-xs text-gray-500 truncate">@{u.handle}</p>
                 </div>
               </button>
@@ -1657,7 +1753,7 @@ export default function Heartalk() {
               {tab === "style" && (
                 <div className="py-4 space-y-6">
                   <div className="pb-10">
-                    <Banner profile={profile} bg="#ffffff" set={setP} />
+                    <Banner profile={profile} bg="#ffffff" headerBg={palette(style).bg} set={setP} />
                   </div>
                   <div className="flex justify-between items-center border-y border-gray-200 py-3">
                     <h3 className="text-sm font-semibold">Public Theme Mode</h3>
